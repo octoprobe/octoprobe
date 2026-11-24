@@ -17,6 +17,7 @@ logger = logging.getLogger(__name__)
 def _get_programmers() -> list[type[DutProgrammerABC]]:
     # pylint: disable=import-outside-toplevel
     from .util_mcu_alif import DutProgrammerALIF
+    from .util_mcu_dabao import DutProgrammerDabao
     from .util_mcu_debugprobe import DutProgrammerDebugprobe
     from .util_mcu_esp import DutProgrammerEsptool
     from .util_mcu_mimxrt import DutProgrammerTeensyLoaderCli
@@ -27,6 +28,8 @@ def _get_programmers() -> list[type[DutProgrammerABC]]:
 
     return [
         DutProgrammerBossac,
+        DutProgrammerDabao,
+        DutProgrammerDebugprobe,
         DutProgrammerDfuUtil,
         DutProgrammerEsptool,
         DutProgrammerPicotool,

@@ -317,6 +317,43 @@ class DutMicropythonSamd(DutMcu):
         return tty
 
 
+class DutMicropythonDabao(DutMcu):
+    def application_mode_power_up(
+        self,
+        tentacle: TentacleBase,
+        udev: UdevPoller,
+    ) -> str:
+        """
+        Power up and wait for udev-event.
+        Return tty of nrf
+        """
+        assert isinstance(tentacle, TentacleBase)
+        assert tentacle.dut is not None
+        assert tentacle.tentacle_spec_base.mcu_usb_id is not None
+
+        tentacle.power_dut_off_and_wait()
+
+        with udev.guard as guard:
+            tentacle.switches.dut = True
+
+            udev_filter = udev_filter_application_mode(
+                usb_location=tentacle.infra.usb_location_dut,
+                usb_id=tentacle.tentacle_spec_base.mcu_usb_id.application,
+            )
+
+            event = guard.expect_event(
+                udev_filter=udev_filter,
+                text_where=tentacle.dut.label,
+                text_expect="Expect DABAO baochip to become visible",
+                timeout_s=3.0,
+            )
+
+        assert isinstance(event, UdevApplicationModeEvent)
+        tty = event.tty
+        assert isinstance(tty, str)
+        return tty
+
+
 def dut_mcu_factory(tags: str) -> DutMcu:
     """
     Example 'tags': mcu=stm32,programmer=picotool,xy=5
@@ -338,4 +375,6 @@ def dut_mcu_factory(tags: str) -> DutMcu:
         return DutMicropythonMimxrt()
     if mcu == "samd":
         return DutMicropythonSamd()
+    if mcu == "dabao":
+        return DutMicropythonDabao()
     raise ValueError(f"Unknown '{mcu}' in '{tags}'!")
