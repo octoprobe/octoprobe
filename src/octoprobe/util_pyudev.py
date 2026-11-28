@@ -94,6 +94,27 @@ class UdevFilter:
     subsystem: str
     device_type: None | str
     actions: list[str]
+    trap_occurence0: int = 0
+    """
+    Trap first or second or third occurence...
+
+    For example ALIF exposes to tty's:
+    trap_occurence0=0 => /dev/ttyACM0: Flashing
+    trap_occurence0=1 => /dev/ttyACM1: REPL
+    """
+    _actual_occurence0: int = 0
+
+    def __post_init__(self) -> None:
+        assert isinstance(self.label, str)
+        assert isinstance(self.usb_location, str)
+        assert issubclass(self.udev_event_class, UdevEventBase)
+        assert isinstance(self.id_vendor, int | None)
+        assert isinstance(self.id_product, int | None)
+        assert isinstance(self.subsystem, str)
+        assert isinstance(self.device_type, None | str)
+        assert isinstance(self.actions, list)
+        assert isinstance(self.trap_occurence0, int)
+        assert isinstance(self._actual_occurence0, int)
 
     @property
     def id_vendor_str(self) -> str:
@@ -154,6 +175,9 @@ class UdevFilter:
             if id_product != self.id_product_str:
                 return False
         if device_event.device_type != self.device_type:
+            return False
+        if self._actual_occurence0 < self.trap_occurence0:
+            self._actual_occurence0 += 1
             return False
         return True
 

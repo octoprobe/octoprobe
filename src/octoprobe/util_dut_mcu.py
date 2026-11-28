@@ -22,6 +22,45 @@ class DutMcu(abc.ABC):
         """
 
 
+class DutMicropythonALIF(DutMcu):
+    def application_mode_power_up(
+        self,
+        tentacle: TentacleBase,
+        udev: UdevPoller,
+        trap_device_number0: int = 0,
+    ) -> str:
+        """
+        Power up and wait for udev-event.
+        Return tty of pybard
+        """
+        assert isinstance(tentacle, TentacleBase)
+        assert isinstance(trap_device_number0, int)
+        assert tentacle.dut is not None
+
+        tentacle.power_dut_off_and_wait()
+
+        with udev.guard as guard:
+            tentacle.switches.dut = True
+
+            assert tentacle.tentacle_spec_base.mcu_usb_id is not None
+            udev_filter = udev_filter_application_mode(
+                usb_location=tentacle.infra.usb_location_dut,
+                usb_id=tentacle.tentacle_spec_base.mcu_usb_id.application,
+                trap_occurence0=1,  # 0: /dev/ttyACM0 for flashing, 1: /dev/ttyACM1 for REPL
+            )
+            event = guard.expect_event(
+                udev_filter=udev_filter,
+                text_where=tentacle.dut.label,
+                text_expect="Expect mcu to become visible on udev after power on",
+                timeout_s=3.0,
+            )
+
+        assert isinstance(event, UdevApplicationModeEvent)
+        tty = event.tty
+        assert isinstance(tty, str)
+        return tty
+
+
 class DutMicropythonSTM32(DutMcu):
     def application_mode_power_up(
         self,
@@ -283,6 +322,8 @@ def dut_mcu_factory(tags: str) -> DutMcu:
     Example 'tags': mcu=stm32,programmer=picotool,xy=5
     """
     mcu = PropertyString(tags).get_tag_mandatory(TAG_MCU)
+    if mcu == "alif":
+        return DutMicropythonALIF()
     if mcu == "stm32":
         return DutMicropythonSTM32()
     if mcu == "rp2":

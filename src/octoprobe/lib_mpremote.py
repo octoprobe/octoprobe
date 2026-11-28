@@ -324,7 +324,10 @@ class MpRemote:
         soft_reset: bool | None,
     ) -> str:
         return self.exec_raw2_unwrapped(
-            cmd=cmd, follow=follow, timeout=timeout, soft_reset=soft_reset
+            cmd=cmd,
+            follow=follow,
+            timeout=timeout,
+            soft_reset=soft_reset,
         )
 
     def exec_raw2_unwrapped(
