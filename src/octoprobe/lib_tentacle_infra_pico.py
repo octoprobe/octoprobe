@@ -152,6 +152,7 @@ def get_enable_dut_probe() -> bool:
                 2: HwVersion.V06,
                 3: HwVersion.V07,
                 4: HwVersion.V09,
+                5: HwVersion.V10,
             }[self.gpio_hw_version]
         except KeyError as e:
             raise ValueError(

@@ -17,6 +17,7 @@ class HwVersion(enum.StrEnum):
     V07 = "v0.7"
     V08 = "v0.7"  # Forgot to update hw coding
     V09 = "v0.9"
+    V10 = "v1.0"
 
     @staticmethod
     def is_V05or_newer(version: str) -> bool:
