@@ -10,7 +10,10 @@ from .lib_tentacle import TentacleBase
 from .usb_tentacle.usb_constants import Switch
 from .usb_tentacle.usb_tentacle import UsbTentacles
 from .util_baseclasses import OctoprobeAppExitException
-from .util_constants_uart_flakiness import TIMEOUT_AFTER_DUT_OFF_S
+from .util_constants_uart_flakiness import (
+    PICO_INFRA_CONNECT_DURING_TEST,
+    TIMEOUT_AFTER_DUT_OFF_S,
+)
 from .util_pyudev import UdevPoller
 
 logger = logging.getLogger(__name__)
@@ -83,6 +86,9 @@ class CtxTestRun:
                 relays_close=[],
                 relays_open=tentacle.infra.list_all_relays,
             )
+
+        if PICO_INFRA_CONNECT_DURING_TEST:
+            tentacle.infra.mp_remote_close()
 
     def function_prepare_dut(self, tentacle: TentacleBase) -> None:
         # Why close the infra mp_remote?
