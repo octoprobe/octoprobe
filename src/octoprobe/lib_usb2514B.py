@@ -1,6 +1,11 @@
 """
+USB2514B-AEZC-TR
+
 Datasheet: https://ww1.microchip.com/downloads/aemDocuments/documents/UNG/ProductDocuments/DataSheets/USB251xB-xBi-Data-Sheet-DS00001692.pdf
+  Paragraph: 5.1 Internal Register Set
 Errata: https://ww1.microchip.com/downloads/aemDocuments/documents/UNG/ProductDocuments/Errata/USB251xB-xBi-Errata-DS80000627D.pdf
+Linux Reference: https://github.com/torvalds/linux/blob/master/drivers/usb/misc/usb251xb.c
+
 """
 
 from __future__ import annotations
@@ -151,8 +156,6 @@ def _decode_string(*, name: str, length: int, buf: bytes) -> str:
 class Registers2514B:
     """
     USB2514B-AEZC-TR
-    See: 5.1 Internal Register Set
-    See: https://github.com/torvalds/linux/blob/master/drivers/usb/misc/usb251xb.c
 
     The default values are the 'Default ROM Values' for USB2514B/14Bi of
     datasheet table 5.1: These are used when no EEPROM is populated.
