@@ -6,14 +6,11 @@ import pathlib
 import time
 import typing
 
+from . import util_constants_uart_flakiness
 from .lib_tentacle import TentacleBase
 from .usb_tentacle.usb_constants import Switch
 from .usb_tentacle.usb_tentacle import UsbTentacles
 from .util_baseclasses import OctoprobeAppExitException
-from .util_constants_uart_flakiness import (
-    PICO_INFRA_CONNECT_DURING_TEST,
-    TIMEOUT_AFTER_DUT_OFF_S,
-)
 from .util_pyudev import UdevPoller
 
 logger = logging.getLogger(__name__)
@@ -87,7 +84,7 @@ class CtxTestRun:
                 relays_open=tentacle.infra.list_all_relays,
             )
 
-        if PICO_INFRA_CONNECT_DURING_TEST:
+        if util_constants_uart_flakiness.PICO_INFRA_CONNECT_DURING_TEST:
             tentacle.infra.mp_remote_close()
 
     def function_prepare_dut(self, tentacle: TentacleBase) -> None:
@@ -135,13 +132,19 @@ class CtxTestRun:
         do_ping = False
         for tentacle in active_tentacles:
             try:
+                if not util_constants_uart_flakiness.PICO_INFRA_CONNECT_DURING_TEST:
+                    tentacle.infra.load_base_code_if_needed()
                 tentacle.dut.mp_remote_close()
                 if do_ping:
                     ping_tentacle_infra(tentacle=tentacle, tag="a")
                 tentacle.switches.dut = False
-                if isinstance(TIMEOUT_AFTER_DUT_OFF_S, float):
-                    logger.info(f"{TIMEOUT_AFTER_DUT_OFF_S=}")
-                    time.sleep(TIMEOUT_AFTER_DUT_OFF_S)
+                if isinstance(
+                    util_constants_uart_flakiness.TIMEOUT_AFTER_DUT_OFF_S, float
+                ):
+                    logger.info(
+                        f"{util_constants_uart_flakiness.TIMEOUT_AFTER_DUT_OFF_S=}"
+                    )
+                    time.sleep(util_constants_uart_flakiness.TIMEOUT_AFTER_DUT_OFF_S)
                 if do_ping:
                     ping_tentacle_infra(tentacle=tentacle, tag="b")
                 tentacle.switches.led_error = False
