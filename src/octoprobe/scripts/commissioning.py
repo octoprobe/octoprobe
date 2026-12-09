@@ -4,8 +4,9 @@ import logging.config
 import pathlib
 import time
 
+from .. import lib_usb2514B
 from ..lib_tentacle_infra import TentacleInfra
-from ..usb_tentacle.usb_constants import Switch
+from ..usb_tentacle.usb_constants import HwVersion, Switch
 from ..usb_tentacle.usb_tentacle import UsbTentacle, UsbTentacles
 from ..util_firmware_spec import FirmwareDownloadSpec
 from ..util_pyudev import UdevPoller
@@ -116,6 +117,26 @@ class Commissioning:
         )
         self.tentacle_infra.verify_micropython_version(firmware_spec=firmware_spec)
 
+        self._flash_hub_eeprom()
+
+        self._show_instructions()
+
+    def _flash_hub_eeprom(self) -> None:
+        if self.tentacle_infra.mcu_infra.hw_version < HwVersion.V10:
+            return
+
+        logger.info(f"Tentacle>={HwVersion.V10.value}: Flashing EEPROM...")
+        wait_for_scl = lib_usb2514B.WaitForSCL(mp_remote=self.tentacle_infra.mp_remote)
+
+        if wait_for_scl.is_pulled_down():
+            logger.info("Connection between SCL and GND: Please remove NOW!")
+            while wait_for_scl.is_pulled_down():
+                time.sleep(0.5)
+            logger.info("Connection between SCL and GND: Removed")
+
+        self.tentacle_infra.write_eeprom()
+
+    def _show_instructions(self) -> None:
         mcu_infra = self.tentacle_infra.mcu_infra
         unique_id = mcu_infra.unique_id
         logger.info(f"Flashed tentacle. Serial Number is '{unique_id}'.")

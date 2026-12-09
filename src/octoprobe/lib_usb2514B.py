@@ -12,6 +12,13 @@ from __future__ import annotations
 
 import ctypes
 import dataclasses
+import logging
+import typing
+
+if typing.TYPE_CHECKING:
+    from .lib_mpremote import MpRemote
+
+logger = logging.getLogger(__name__)
 
 REGISTER_SIZE = 0x100
 """The register set (and the I2C EEPROM) spans 256 bytes: 0x00..0xFF"""
@@ -152,6 +159,42 @@ def _decode_string(*, name: str, length: int, buf: bytes) -> str:
     return buf[: 2 * length].decode("utf-16-le")
 
 
+@dataclasses.dataclass(frozen=True, repr=True, kw_only=True)
+class ConfigData1:
+    """
+    0x06 CONFIG_BYTE_1 (datasheet 5.1.7).
+
+    The defaults reproduce the ROM default 0x9B.
+    """
+
+    SELF_BUS_PWR: bool = True
+    """Bit 7: False: bus-powered, True: self-powered"""
+    HS_ENABLE: bool = True
+    """Bit 5 (inverted HS_DISABLE): False: full-speed only, True: hi-/full-speed"""
+    MTT_ENABLE: bool = True
+    """Bit 4: False: single TT, True: one TT per port"""
+    EOP_DISABLE: bool = True
+    """Bit 3: False: EOP generation normal, True: EOP generation disabled"""
+    CURRENT_SNS: int = 0b01
+    """Bit 2:1: 0b00: ganged, 0b01: individual, 0b1x: not supported"""
+    PORT_PWR: bool = True
+    """Bit 0: False: ganged switching, True: individual switching"""
+
+    def __post_init__(self) -> None:
+        if not 0 <= self.CURRENT_SNS <= 0b11:
+            raise ValueError(f"CURRENT_SNS: {self.CURRENT_SNS} not in 0..3")
+
+    def value(self) -> int:
+        return (
+            (int(self.SELF_BUS_PWR) << 7)
+            | (int(not self.HS_ENABLE) << 5)
+            | (int(self.MTT_ENABLE) << 4)
+            | (int(self.EOP_DISABLE) << 3)
+            | (self.CURRENT_SNS << 1)
+            | int(self.PORT_PWR)
+        )
+
+
 @dataclasses.dataclass(frozen=True, repr=True)
 class Registers2514B:
     """
@@ -270,6 +313,9 @@ class Registers2514B:
         """
         Returns the 256 byte register image (address 0x00..0xFF).
         """
+        # pylint: disable=attribute-defined-outside-init
+        # False positive: pylint does not understand that the attributes
+        # of the ctypes structure are defined by '_fields_'.
         raw = _Registers2514BRaw()
         raw.vendor_id = self.vendor_id
         raw.product_id = self.product_id
@@ -354,3 +400,227 @@ class Registers2514B:
             port_map_34=raw.port_map_34,
             status_command=raw.status_command,
         )
+
+
+class EepromUsb2514B:
+    """
+    I2C EEPROM 24LC02B (256x8) which configures the USB2514B.
+
+    The EEPROM is written by the PICO_INFRA (micropython) using I2C.
+    See datasheet 5.2 I2C EEPROM:
+    * 7-bit slave address 1010000b (0x50)
+    * 5.2.4 In-Circuit EEPROM programming: RESET_N of the hub should be low
+      while programming. However, the hub only reads the EEPROM after reset,
+      so the bus is idle afterwards.
+    """
+
+    I2C_ADDRESS = 0x50
+    PAGE_SIZE = 8
+    """24LC02B: 8 byte page write buffer"""
+    WRITE_CYCLE_MS = 10
+    """24LC02B: max 5ms write cycle time"""
+
+    def __init__(
+        self,
+        *,
+        mp_remote: MpRemote,
+        i2c_id: int = 0,
+        gpio_sda: int = 8,
+        gpio_scl: int = 9,
+        freq: int = 100_000,
+    ) -> None:
+        self._mp_remote = mp_remote
+        self._mp_remote.exec_raw(
+            cmd=f"""
+from machine import I2C, Pin
+import time
+_eeprom_i2c = I2C({i2c_id}, sda=Pin({gpio_sda}), scl=Pin({gpio_scl}), freq={freq})
+
+def _eeprom_write(data):
+    for offset in range(0, len(data), {self.PAGE_SIZE}):
+        _eeprom_i2c.writeto_mem({self.I2C_ADDRESS}, offset, data[offset:offset+{self.PAGE_SIZE}])
+        time.sleep_ms({self.WRITE_CYCLE_MS})
+"""
+        )
+
+    def assert_present(self) -> None:
+        addresses = self._mp_remote.read_list("_eeprom_i2c.scan()")
+        if self.I2C_ADDRESS not in addresses:
+            raise ValueError(
+                f"EEPROM not found at i2c address 0x{self.I2C_ADDRESS:02X}. Found: {[f'0x{a:02X}' for a in addresses]}"
+            )
+
+    def read(self) -> bytes:
+        data = self._mp_remote.read_bytes(
+            f"_eeprom_i2c.readfrom_mem({self.I2C_ADDRESS}, 0, {REGISTER_SIZE})"
+        )
+        assert len(data) == REGISTER_SIZE, len(data)
+        return data
+
+    def write(self, *, data: bytes) -> None:
+        assert len(data) == REGISTER_SIZE, len(data)
+        self._mp_remote.exec_raw(
+            cmd=f"_eeprom_write({data!r})",
+            timeout=5,
+        )
+
+    def program(self, *, registers: Registers2514B) -> bool:
+        """
+        Writes the registers into the EEPROM and verifies it.
+        Returns False if the EEPROM already contained the registers.
+        """
+        self.assert_present()
+        data = registers.to_bin()
+        if self.read() == data:
+            logger.info("EEPROM already up to date.")
+            return False
+        self.write(data=data)
+        data_readback = self.read()
+        if data_readback != data:
+            raise ValueError(
+                f"EEPROM verify failed:\n  written: {data.hex()}\n  read:    {data_readback.hex()}"
+            )
+        logger.info("EEPROM programmed and verified.")
+        return True
+
+
+class WaitForSCL:
+    def __init__(
+        self,
+        *,
+        mp_remote: MpRemote,
+        gpio_scl: int = 9,
+    ) -> None:
+        """
+        On pico: Initialize 'gpio_scl' as input, even if it later will be used as I2C-SCL.
+        """
+        self._mp_remote = mp_remote
+        self._mp_remote.exec_raw(
+            cmd=f"""
+from machine import Pin
+_scl_pin = Pin({gpio_scl}, Pin.IN)
+"""
+        )
+
+    def is_pulled_down(self) -> bool:
+        """
+        Return True if pulled down.
+        Return False if released (there is a I2C pull up resistor).
+        """
+        return self._mp_remote.read_bool("_scl_pin.value() == 0")
+
+
+# SMBUS_I2C_ADDRESS = 0x2C
+# """Datasheet 5.3.1: 7-bit SMBus slave address 0101100b"""
+# SMBUS_BLOCK_SIZE = 16
+# """Bytes per block write. Datasheet 5.3.2.1: max 32. Linux driver: 16."""
+
+# _MICROPYTHON_MAIN_PY = '''\
+# """
+# USB2514B: Configure the hub via SMBus (CFG_SEL[1:0] = 01).
+
+# Generated by octoprobe.lib_usb2514B.micropython_main_py(). Do not edit.
+# {registers_repr}
+
+# Datasheet 5.3 SMBus:
+# * The hub waits indefinitely for the code load and only attaches to USB
+#   after USB_ATTACH has been written to register 0xFF.
+# * Block write: S addr Wr | register | byte count N | data 1..N | P
+# """
+
+# import time
+
+# from machine import I2C, Pin
+
+# I2C_ID = {i2c_id}
+# GPIO_SDA = {gpio_sda}
+# GPIO_SCL = {gpio_scl}
+# FREQ = {freq}
+# ADDRESS = 0x{address:02X}
+# BLOCK_SIZE = {block_size}
+# REG_STATUS_COMMAND = 0xFF
+# USB_ATTACH = 0x01
+# POLL_MS = 200
+
+# REGISTERS = {image!r}
+# assert len(REGISTERS) == 256
+
+
+# def block_write(i2c, reg, data):
+#     i2c.writeto_mem(ADDRESS, reg, bytes([len(data)]) + data)
+
+
+# def block_read(i2c, reg, n):
+#     buf = i2c.readfrom_mem(ADDRESS, reg, n + 1)
+#     # First byte is the byte count
+#     return buf[1:]
+
+
+# def configure(i2c):
+#     # 0x00..0xFE: 0xFF (STATUS/COMMAND) is written last
+#     for reg in range(0, 256, BLOCK_SIZE):
+#         block_write(i2c, reg, REGISTERS[reg : min(reg + BLOCK_SIZE, 255)])
+#     for reg in range(0, 256, BLOCK_SIZE):
+#         expected = REGISTERS[reg : min(reg + BLOCK_SIZE, 255)]
+#         readback = block_read(i2c, reg, len(expected))
+#         if readback != expected:
+#             print("usb2514b: verify failed at 0x%02X: %s != %s" % (reg, readback, expected))
+#             return False
+#     block_write(i2c, REG_STATUS_COMMAND, bytes([USB_ATTACH]))
+#     return True
+
+
+# def present(i2c):
+#     try:
+#         i2c.writeto(ADDRESS, b"")
+#         return True
+#     except OSError:
+#         return False
+
+
+# def main():
+#     i2c = I2C(I2C_ID, sda=Pin(GPIO_SDA), scl=Pin(GPIO_SCL), freq=FREQ)
+#     led = Pin("LED", Pin.OUT)
+#     configured = False
+#     while True:
+#         if present(i2c):
+#             if not configured:
+#                 # Hub out of reset (again) and waiting for its configuration
+#                 try:
+#                     configured = configure(i2c)
+#                     print("usb2514b: configured, USB_ATTACH sent" if configured else "usb2514b: retry")
+#                 except OSError as e:
+#                     print("usb2514b: i2c error", e)
+#         else:
+#             # Hub unpowered or in reset: configure it once it reappears.
+#             configured = False
+#         led.value(configured)
+#         time.sleep_ms(POLL_MS)
+
+
+# main()
+# '''
+
+
+# def micropython_main_py(
+#     *,
+#     registers: Registers2514B,
+#     i2c_id: int = 0,
+#     gpio_sda: int = 8,
+#     gpio_scl: int = 9,
+#     freq: int = 100_000,
+# ) -> str:
+#     """
+#     Returns the source of a micropython 'main.py' which configures the hub
+#     via SMBus every time the hub comes out of reset.
+#     """
+#     return _MICROPYTHON_MAIN_PY.format(
+#         registers_repr=registers,
+#         i2c_id=i2c_id,
+#         gpio_sda=gpio_sda,
+#         gpio_scl=gpio_scl,
+#         freq=freq,
+#         address=SMBUS_I2C_ADDRESS,
+#         block_size=SMBUS_BLOCK_SIZE,
+#         image=registers.to_bin(),
+#     )

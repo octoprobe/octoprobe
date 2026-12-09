@@ -162,8 +162,19 @@ class Location:
         if port.location is None:
             raise UsbLocationDoesNotExistException(port.device)
 
-        location, _, _ = port.location.partition(":")
-        bus_str, _, path_str = location.partition("-")
+        return Location.factory_location(usb_location=port.location)
+
+    @staticmethod
+    def factory_location(*, usb_location: str) -> Location:
+        """
+        Example usb_location: '3-2.2.4.2.1'
+        An interface suffix is ignored: '3-1.4.1.1:1.0' -> '3-1.4.1.1'
+        """
+        assert isinstance(usb_location, str)
+        location, _, _ = usb_location.partition(":")
+        bus_str, sep, path_str = location.partition("-")
+        if sep == "" or path_str == "":
+            raise ValueError(f"Not a usb location: '{usb_location}'")
         bus = int(bus_str)
         path = [int(p) for p in path_str.split(".")]
         return Location(bus=bus, path=path)

@@ -1,0 +1,25 @@
+#
+# octoprobe: allow forcing the USB configuration of a Pico in boot mode
+#
+# The RP2040/RP2350 boot ROM requests bMaxPower=500mA, MicroPython (2e8a:0005) 250mA.
+# Behind a bus-powered hub (100mA per port) the kernel rejects the configuration:
+#   usb 3-2.2.4.2.1: rejected 1 configuration due to insufficient available bus power
+# Location.power_on_even_if_rejected() then writes '1' to bConfigurationValue.
+# This rule grants group 'plugdev' write access to that file.
+#
+# Debug:
+#   ls -l /sys/bus/usb/devices/3-2.2.4.2.1/bConfigurationValue
+
+ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="2e8a", \
+  RUN+="/bin/sh -c \"chown -f root:plugdev $sys$devpath/bConfigurationValue || true\"", \
+  RUN+="/bin/sh -c \"chmod -f 664 $sys$devpath/bConfigurationValue || true\""
+
+#
+# Force configuration 1 directly (as root) if the kernel rejected it.
+# Must match on 'bind': on 'add', no configuration is chosen yet and bConfigurationValue is always empty.
+# A rejected device shows an empty bConfigurationValue (never '0').
+# dmesg then shows: 'new config #1 exceeds power limit'
+#
+ACTION=="bind", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", DRIVER=="usb", \
+  ATTR{idVendor}=="2e8a", ATTR{bConfigurationValue}=="", \
+  ATTR{bConfigurationValue}="1"

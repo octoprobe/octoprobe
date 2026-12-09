@@ -71,7 +71,10 @@ def pico_udev_filter_boot_mode(usb_id: UsbID, usb_location: str) -> UdevFilter:
         id_product=usb_id.product_id,
         subsystem="usb",
         device_type="usb_device",
-        actions=["add"],
+        actions=[
+            "add",
+            "bind",  # bind occours if the pico appears with 'insufficient bus power' but then 'bind' with 'new config 400mA'.
+        ],
     )
 
 

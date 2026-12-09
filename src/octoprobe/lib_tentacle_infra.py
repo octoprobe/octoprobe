@@ -8,6 +8,7 @@ import typing
 
 from octoprobe.util_constants_uart_flakiness import DUT_POWER_OFF_TIME_MIN_S
 
+from . import lib_usb2514B
 from .lib_mpremote import MpRemote
 from .usb_tentacle.usb_baseclasses import HubPortNumber
 from .usb_tentacle.usb_constants import (
@@ -291,6 +292,25 @@ class TentacleInfra:
         assert self._mp_remote is not None
         with self._mp_remote.borrow_tty() as tty:
             yield tty
+
+    def write_eeprom(self) -> None:
+        config_data_1 = lib_usb2514B.ConfigData1(
+            SELF_BUS_PWR=True, HS_ENABLE=False
+        ).value()
+
+        registers = lib_usb2514B.Registers2514B(
+            config_data_1=config_data_1,
+            config_data_3=0x03,  # 0x02 (ROM default) | STRING_EN
+            language_id=0x0409,  # English (US)
+            manufacturer_string="Octoprobe",
+            product_string=f"HUB on tentacle {self.mcu_infra.hw_version}",
+            serial_string=self.mcu_infra.unique_id,
+        )
+
+        eeprom = lib_usb2514B.EepromUsb2514B(mp_remote=self.mp_remote)
+        eeprom.program(registers=registers)
+        # registers_read = lib_usb2514B.Registers2514B.factory(i2c_data=eeprom.read())
+        # logger.info(f"EEPROM content: {registers_read}")
 
 
 class TentacleInfraSwitch(SwitchABC):

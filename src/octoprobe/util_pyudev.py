@@ -57,6 +57,9 @@ def get_device_debug(device_event: pyudev.Device, subsystem_filtered: str) -> st
 
     lines.append(f"  {device_event.device_node=}")
     lines.append(f"  {device_event.device_type=}")
+    usb_config_rejected = UdevFilter.usb_config_rejected(device=device_event)
+    if usb_config_rejected is not None:
+        lines.append(f"  {usb_config_rejected=}")
     if device_event.action == "add" and device_event.device_type == "disk":
         if subsystem_filtered == "block":
             # We only log the mount point if we also filtered for "block".
@@ -81,7 +84,7 @@ def get_device_debug(device_event: pyudev.Device, subsystem_filtered: str) -> st
     return "\n".join(lines)
 
 
-@dataclasses.dataclass
+@dataclasses.dataclass(slots=True)
 class UdevFilter:
     label: str
     usb_location: str
@@ -123,6 +126,37 @@ class UdevFilter:
     @property
     def id_product_str(self) -> str:
         return f"{self.id_product:04x}"
+
+    @staticmethod
+    def usb_config_rejected(device: pyudev.Device) -> bool | None:
+        """
+        The usb configuration may be rejected due to power overload:
+
+        [78236.278558] usb 3-2.2.4.2.1: new full-speed USB device number 21 using xhci_hcd
+        [78236.364211] usb 3-2.2.4.2.1: New USB device found, idVendor=2e8a, idProduct=0003, bcdDevice= 1.00
+        [78236.364223] usb 3-2.2.4.2.1: New USB device strings: Mfr=1, Product=2, SerialNumber=3
+        [78236.364226] usb 3-2.2.4.2.1: Product: RP2 Boot
+        [78236.364228] usb 3-2.2.4.2.1: Manufacturer: Raspberry Pi
+        [78236.364230] usb 3-2.2.4.2.1: SerialNumber: E0C9125B0D9B
+        [78236.364550] usb 3-2.2.4.2.1: rejected 1 configuration due to insufficient available bus power
+        [78236.364554] usb 3-2.2.4.2.1: no configuration chosen from 1 choice
+
+        This is expected to follow (see udev/49-octoprobe_bconfigurationvalue.rules)
+
+        [ 6451.343770] usb 3-2.2.4.2.1: new config #1 exceeds power limit by 150mA
+        [ 6451.353044] cdc_acm 3-2.2.4.2.1:1.0: ttyACM0: USB ACM device
+        """
+        if device.device_type != "usb_device":
+            return None
+        value = device.attributes.get("bConfigurationValue")
+        if value is None:
+            # Attribute not readable (e.g. device already removed): no evidence of rejection.
+            return False
+        # A rejected device shows an empty bConfigurationValue (never '0').
+        # A successfully configured device shows e.g. b'1\n'.
+        if value.strip() != b"":
+            return False
+        return True
 
     @staticmethod
     def parse_usb_location(sys_path: str) -> str | None:
@@ -179,12 +213,19 @@ class UdevFilter:
         if self._actual_occurence0 < self.trap_occurence0:
             self._actual_occurence0 += 1
             return False
+
+        if self.usb_config_rejected(device=device_event):
+            # This may happen if a pico connects to a BUS powered hub:
+            # dmesg: rejected 1 configuration due to insufficient available bus power
+            # When udev/49-octoprobe_bconfigurationvalue.rules triggers:
+            # dmesg: new config #1 exceeds power limit by 400mA
+            return False
         return True
 
 
 class Guard:
     """
-    Make sure we flush the puller befor the stimuli which will create a event.
+    Make sure we flush the puller before the stimuli which will create a event.
     This is to avoid race or out of sync conditions.
     """
 
@@ -268,14 +309,8 @@ class UdevPoller:
         begin_s = time.monotonic()
         while True:
             duration_s = time.monotonic() - begin_s
-            duration_text = f"{text_where}: {text_expect}: duration_s {duration_s:0.2f}s of {timeout_s:0.2f}s"
-            if duration_s > timeout_s:
-                raise UdevTimeoutException(duration_text)
             events = self.epoll.poll(timeout=0.5)
             duration_text = f"{text_where}: {text_expect}: duration_s {duration_s:0.2f}s of {timeout_s:0.2f}s"
-            if len(events) == 0:
-                logger.debug(duration_text)
-                continue
 
             for fileno, _ in events:
                 if fileno != self.monitor.fileno():
@@ -303,6 +338,16 @@ class UdevPoller:
                         raise UdevFailException(
                             f"Device event '{device_event}' matches '{udev_filter.label}'!"
                         )
+
+            # Handle the timeout AFTER all events have been processed.
+            # This is especially useful during debug session: One can debug all events at slow pace.
+            duration_s = time.monotonic() - begin_s
+            if duration_s > timeout_s:
+                raise UdevTimeoutException(duration_text)
+
+            if len(events) == 0:
+                logger.debug(duration_text)
+                continue
 
     def close(self) -> None:
         self.epoll.close()
