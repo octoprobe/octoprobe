@@ -17,18 +17,6 @@ import pyudev
 logger = logging.getLogger(__name__)
 
 
-_RE_USB_LOCATION = re.compile(r".*/(?P<location>\d+-\d+(\.\d+)*)")
-"""
-Input:
-    /sys/devices/pci0000:00/0000:00:14.0/usb3/3-5/3-5.2/3-5.2.3/3-5.2.3:1.0/ttyACM1
-    /sys/devices/pci0000:00/0000:00:14.0/usb3/3-5/3-5.2/3-5.2.3/3-5.2.3:1.1
-    /sys/devices/pci0000:00/0000:00:14.0/usb3/3-5/3-5.2/3-5.2.3/3-5.2.3:1.0/tty/ttyACM
-    /sys/devices/pci0000:00/0000:00:14.0/usb3/3-5/3-5.2/3-5.2.3
-    /sys/devices/pci0000:00/0000:00:14.0/usb3/3-1
-match:3-5.2.3
-"""
-
-
 class UdevFailException(Exception):
     pass
 
@@ -51,8 +39,9 @@ def get_device_debug(device_event: pyudev.Device, subsystem_filtered: str) -> st
     lines.append(
         f"subsystem={device_event.subsystem} {device_event.action=} {device_event.sys_path=}"
     )
+    parser = PathParser(sys_path=device_event.sys_path)
     lines.append(
-        f"  usb_location (parsed sys_path)={UdevFilter.parse_usb_location(device_event.sys_path)}"
+        f"  usb_location (parsed sys_path)={parser.usb_location}:{parser.config_intf}"
     )
 
     lines.append(f"  {device_event.device_node=}")
@@ -81,7 +70,47 @@ def get_device_debug(device_event: pyudev.Device, subsystem_filtered: str) -> st
     return "\n".join(lines)
 
 
-@dataclasses.dataclass
+class PathParser:
+    _RE_USB_LOCATION = re.compile(
+        r".*/(?P<location>\d+-\d+(\.\d+)*)(:(?P<config_intf>\d+\.\d+))?"
+    )
+    """
+    Input:
+        /sys/devices/pci0000:00/0000:00:14.0/usb3/3-5/3-5.2/3-5.2.3/3-5.2.3:1.0/ttyACM1
+        /sys/devices/pci0000:00/0000:00:14.0/usb3/3-5/3-5.2/3-5.2.3/3-5.2.3:1.1
+        /sys/devices/pci0000:00/0000:00:14.0/usb3/3-5/3-5.2/3-5.2.3/3-5.2.3:1.0/tty/ttyACM
+        /sys/devices/pci0000:00/0000:00:14.0/usb3/3-5/3-5.2/3-5.2.3
+        /sys/devices/pci0000:00/0000:00:14.0/usb3/3-1
+    match <location>:3-5.2.3
+    match <config_intf>:1.0
+    """
+
+    def __init__(self, sys_path: str) -> None:
+        self.usb_location: str | None = None
+        """
+        Example: /sys/devices/pci0000:00/0000:00:14.0/usb3/3-5/3-5.2/3-5.2.3/3-5.2.3:1.0/ttyACM1
+        Returns: 3-5.2.3
+        """
+
+        self.config_intf: str | None = None
+        """
+        Example: /sys/devices/pci0000:00/0000:00:14.0/usb3/3-5/3-5.2/3-5.2.3/3-5.2.3:1.0/ttyACM1
+        Returns: 1.0
+        """
+
+        match = self._RE_USB_LOCATION.match(sys_path)
+        if match is None:
+            return
+        # Example 'match': '3-5.2.3'
+        usb_location = match.group("location")
+        assert usb_location != "0000"
+        self.usb_location = usb_location
+
+        config_intf = match.group("config_intf")
+        self.config_intf = config_intf
+
+
+@dataclasses.dataclass(slots=True)
 class UdevFilter:
     label: str
     usb_location: str
@@ -94,15 +123,13 @@ class UdevFilter:
     subsystem: str
     device_type: None | str
     actions: list[str]
-    trap_occurence0: int = 0
+    config_intf: str | None = None
     """
-    Trap first or second or third occurence...
-
-    For example ALIF exposes to tty's:
-    trap_occurence0=0 => /dev/ttyACM0: Flashing
-    trap_occurence0=1 => /dev/ttyACM1: REPL
+    Events:
+        /sys/devices/pci0000:00/0000:00:14.0/usb3/3-5/3-5.2/3-5.2.3/3-5.2.3:1.0/ttyACM1
+        /sys/devices/pci0000:00/0000:00:14.0/usb3/3-5/3-5.2/3-5.2.3/3-5.2.3:1.1
+    config_intf="1.2" would match the second event.
     """
-    _actual_occurence0: int = 0
 
     def __post_init__(self) -> None:
         assert isinstance(self.label, str)
@@ -113,8 +140,7 @@ class UdevFilter:
         assert isinstance(self.subsystem, str)
         assert isinstance(self.device_type, None | str)
         assert isinstance(self.actions, list)
-        assert isinstance(self.trap_occurence0, int)
-        assert isinstance(self._actual_occurence0, int)
+        assert isinstance(self.config_intf, str | None)
 
     @property
     def id_vendor_str(self) -> str:
@@ -125,15 +151,35 @@ class UdevFilter:
         return f"{self.id_product:04x}"
 
     @staticmethod
-    def parse_usb_location(sys_path: str) -> str | None:
-        match = _RE_USB_LOCATION.match(sys_path)
-        # assert match is not None, sys_path
-        if match is None:
+    def usb_config_rejected(device: pyudev.Device) -> bool | None:
+        """
+        The usb configuration may be rejected due to power overload:
+
+        [78236.278558] usb 3-2.2.4.2.1: new full-speed USB device number 21 using xhci_hcd
+        [78236.364211] usb 3-2.2.4.2.1: New USB device found, idVendor=2e8a, idProduct=0003, bcdDevice= 1.00
+        [78236.364223] usb 3-2.2.4.2.1: New USB device strings: Mfr=1, Product=2, SerialNumber=3
+        [78236.364226] usb 3-2.2.4.2.1: Product: RP2 Boot
+        [78236.364228] usb 3-2.2.4.2.1: Manufacturer: Raspberry Pi
+        [78236.364230] usb 3-2.2.4.2.1: SerialNumber: E0C9125B0D9B
+        [78236.364550] usb 3-2.2.4.2.1: rejected 1 configuration due to insufficient available bus power
+        [78236.364554] usb 3-2.2.4.2.1: no configuration chosen from 1 choice
+
+        This is expected to follow (see udev/49-octoprobe_bconfigurationvalue.rules)
+
+        [ 6451.343770] usb 3-2.2.4.2.1: new config #1 exceeds power limit by 150mA
+        [ 6451.353044] cdc_acm 3-2.2.4.2.1:1.0: ttyACM0: USB ACM device
+        """
+        if device.device_type != "usb_device":
             return None
-        # Example 'match': '3-5.2.3'
-        usb_location = match.group("location")
-        assert usb_location != "0000"
-        return usb_location
+        value = device.attributes.get("bConfigurationValue")
+        if value is None:
+            # Attribute not readable (e.g. device already removed): no evidence of rejection.
+            return False
+        # A rejected device shows an empty bConfigurationValue (never '0').
+        # A successfully configured device shows e.g. b'1\n'.
+        if value.strip() != b"":
+            return False
+        return True
 
     @staticmethod
     def get_mount_point(device_node: str, allow_partition_mount: bool = False) -> str:
@@ -159,8 +205,8 @@ class UdevFilter:
             return False
         if device_event.subsystem != self.subsystem:
             return False
-        usb_location = self.parse_usb_location(sys_path=device_event.sys_path)
-        if usb_location != self.usb_location:
+        parser = PathParser(sys_path=device_event.sys_path)
+        if self.usb_location != parser.usb_location:
             return False
 
         try:
@@ -176,9 +222,21 @@ class UdevFilter:
                 return False
         if device_event.device_type != self.device_type:
             return False
-        if self._actual_occurence0 < self.trap_occurence0:
-            self._actual_occurence0 += 1
+
+        if self.usb_config_rejected(device=device_event):
+            # This may happen if a pico connects to a BUS powered hub:
+            # dmesg: rejected 1 configuration due to insufficient available bus power
+            # When udev/49-octoprobe_bconfigurationvalue.rules triggers:
+            # dmesg: new config #1 exceeds power limit by 400mA
             return False
+
+        if self.config_intf is not None:
+            if self.config_intf == parser.config_intf:
+                # Example: self.config_intf="1.2"
+                # This then would match "3-4.3.3:1.2"
+                # cdc_acm 3-4.3.3:1.0: ttyACM17: USB ACM device
+                # cdc_acm 3-4.3.3:1.2: ttyACM18: USB ACM device
+                return True
         return True
 
 

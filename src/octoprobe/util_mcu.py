@@ -22,7 +22,7 @@ class UdevApplicationModeEvent(UdevEventBase):
 def udev_filter_application_mode(
     usb_location: str,
     usb_id: UsbID | None = None,
-    trap_occurence0: int = 0,
+    config_intf: str | None = None,
 ) -> UdevFilter:
     """
     Trap first or second or third occurence...
@@ -34,8 +34,7 @@ def udev_filter_application_mode(
 
     assert isinstance(usb_location, str)
     assert isinstance(usb_id, UsbID | None)
-    assert isinstance(trap_occurence0, int)
-    assert trap_occurence0 >= 0, trap_occurence0
+    assert isinstance(config_intf, str | None)
 
     return UdevFilter(
         label="Application Mode",
@@ -46,5 +45,5 @@ def udev_filter_application_mode(
         subsystem="tty",
         device_type=None,
         actions=["add"],
-        trap_occurence0=trap_occurence0,
+        config_intf=config_intf,
     )

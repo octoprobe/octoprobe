@@ -43,10 +43,17 @@ class DutMicropythonALIF(DutMcu):
             tentacle.switches.dut = True
 
             assert tentacle.tentacle_spec_base.mcu_usb_id is not None
+            # usb 3-4.3.3: new full-speed USB device number 111 using xhci_hcd
+            # usb 3-4.3.3: New USB device found, idVendor=04b4, idProduct=0005, bcdDevice= 0.00
+            # usb 3-4.3.3: New USB device strings: Mfr=1, Product=2, SerialNumber=0
+            # usb 3-4.3.3: Product: USB-Serial (Dual Channel)
+            # usb 3-4.3.3: Manufacturer: Cypress Semiconductor
+            # cdc_acm 3-4.3.3:1.0: ttyACM17: USB ACM device
+            # cdc_acm 3-4.3.3:1.2: ttyACM18: USB ACM device
             udev_filter = udev_filter_application_mode(
                 usb_location=tentacle.infra.usb_location_dut,
                 usb_id=tentacle.tentacle_spec_base.mcu_usb_id.application,
-                trap_occurence0=1,  # 0: /dev/ttyACM0 for flashing, 1: /dev/ttyACM1 for REPL
+                config_intf="1.2",
             )
             event = guard.expect_event(
                 udev_filter=udev_filter,
