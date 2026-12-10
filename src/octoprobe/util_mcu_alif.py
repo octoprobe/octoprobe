@@ -52,6 +52,9 @@ def alif_flash(
             str(executable),
             f"--port={tty}",
             "--baudrate=57600",
+            # "--baudrate=115200",
+            # "--baudrate=230400",
+            # "--switch",
             "--cfg-part=AE722F80F55D5LS",
             "--cfg-rev=B4",
             "--pad",
@@ -80,18 +83,26 @@ class DutProgrammerALIF(DutProgrammerABC):
             tentacle.switches.dut = True
 
             assert tentacle.tentacle_spec_base.mcu_usb_id is not None
+            # usb 3-4.3.3: new full-speed USB device number 111 using xhci_hcd
+            # usb 3-4.3.3: New USB device found, idVendor=04b4, idProduct=0005, bcdDevice= 0.00
+            # usb 3-4.3.3: New USB device strings: Mfr=1, Product=2, SerialNumber=0
+            # usb 3-4.3.3: Product: USB-Serial (Dual Channel)
+            # usb 3-4.3.3: Manufacturer: Cypress Semiconductor
+            # cdc_acm 3-4.3.3:1.0: ttyACM17: USB ACM device
+            # cdc_acm 3-4.3.3:1.2: ttyACM18: USB ACM device
             udev_filter = udev_filter_application_mode(
                 usb_id=tentacle.tentacle_spec_base.mcu_usb_id.boot,
                 usb_location=tentacle.infra.usb_location_dut,
-                trap_occurence0=0,  # 0: /dev/ttyACM0 for flashinig, 1: /dev/ttyACM1 for REPL
+                config_intf="1.0",
             )
 
-            return guard.expect_event(
+            event = guard.expect_event(
                 udev_filter=udev_filter,
                 text_where=tentacle.dut.label,
                 text_expect="Expect to become visible on udev after power on",
                 timeout_s=2.0,
             )
+            return event
 
     def flash(
         self,
