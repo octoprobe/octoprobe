@@ -11,7 +11,7 @@ from .lib_tentacle import TentacleBase
 from .usb_tentacle.usb_constants import Switch
 from .usb_tentacle.usb_tentacle import UsbTentacles
 from .util_baseclasses import OctoprobeAppExitException
-from .util_pyudev import UdevPoller
+from .util_pyudev import UdevPoller, get_tty
 
 logger = logging.getLogger(__name__)
 
@@ -113,6 +113,25 @@ class CtxTestRun:
             firmware_spec=tentacle.tentacle_state.firmware_spec,
         )
 
+    def function_setup_dut_on_and_mpremote(
+        self,
+        udev_poller: UdevPoller,
+        tentacle: TentacleBase,
+    ) -> None:
+        if not tentacle.is_mcu:
+            return
+
+        tty = get_tty(usb_location=tentacle.infra.usb_location_dut)
+        if tty is None:
+            # This will powercycle the dut
+            tty = tentacle.dut.dut_mcu.application_mode_power_up(
+                tentacle=tentacle,
+                udev=udev_poller,
+            )
+            assert tentacle.dut._mp_remote is None
+
+        tentacle.dut.init_mp_remote_dut(tty=tty)
+
     def function_teardown(
         self, active_tentacles: typing.Sequence[TentacleBase]
     ) -> None:
@@ -174,7 +193,9 @@ class CtxTestRun:
                 logger.error(e)
 
     def setup_relays(
-        self, tentacles: typing.Sequence[TentacleBase], futs: tuple[enum.StrEnum]
+        self,
+        tentacles: typing.Sequence[TentacleBase],
+        futs: tuple[enum.StrEnum],
     ) -> None:
         assert isinstance(tentacles, list | tuple)
         assert isinstance(futs, list | tuple)

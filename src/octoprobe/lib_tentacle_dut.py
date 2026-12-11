@@ -88,9 +88,18 @@ class TentacleDut:
         try:
             self._mp_remote.close()
         except OSError as e:
-            logger.debug(f"{self._tentacle.label}: mp_remote.close() raised {e!r}")
+            logger.debug(f"{self.label}: mp_remote.close() raised {e!r}")
         finally:
             self._mp_remote = None
+
+    def init_mp_remote_dut(self, tty: str) -> None:
+        if self._mp_remote is not None:
+            logger.debug(
+                f"{self.label}: init_mp_remote_dut(): mp_remote was still connected...!"
+            )
+            # self.mp_remote_close()
+            return
+        self._mp_remote = MpRemote(tty=tty, label=self.label)
 
     def boot_and_init_mp_remote_dut(
         self,
@@ -106,7 +115,7 @@ class TentacleDut:
         assert isinstance(tentacle, TentacleBase)
         tty = self.dut_mcu.application_mode_power_up(tentacle=tentacle, udev=udev)
         self.application_mode_power_up_delay()
-        self._mp_remote = MpRemote(tty=tty, label=self.label)
+        self.init_mp_remote_dut(tty=tty)
 
     def dut_installed_firmware_full_version_text(self) -> str:
         """
@@ -136,6 +145,7 @@ print('{VERSION_IMPLEMENTATION_SEPARATOR}'.join(l))
 
     def is_dut_required_firmware_already_installed(
         self,
+        udev: UdevPoller,
         firmware_spec: FirmwareSpecBase,
         exception_text: str | None = None,
     ) -> bool:
@@ -144,6 +154,10 @@ print('{VERSION_IMPLEMENTATION_SEPARATOR}'.join(l))
 
         if firmware_spec.requires_flashing:
             return False
+
+        # TODO: Should the two following lines go into one method: 'boot_and_init_mp_remote_dut_if_xxx()'?
+        if self._mp_remote is None:
+            self.boot_and_init_mp_remote_dut(tentacle=self._tentacle, udev=udev)
 
         installed_full_version = self.dut_installed_firmware_full_version_text()
         logger.info(f"{self.label}: Version installed: {installed_full_version}")
@@ -222,12 +236,11 @@ print('{VERSION_IMPLEMENTATION_SEPARATOR}'.join(l))
         assert isinstance(firmware_spec, FirmwareSpecBase)
 
         try:
-            self.boot_and_init_mp_remote_dut(tentacle=tentacle, udev=udev)
+            # self.boot_and_init_mp_remote_dut(tentacle=tentacle, udev=udev)
             if not firmware_spec.do_flash:
                 return
 
             if tentacle.tentacle_state.flash_force:
-                tentacle.tentacle_state.flash_force = False
                 logger.info(
                     f"{self.label}: '--flash-force' was choosen so we require flashing!"
                 )
@@ -238,7 +251,8 @@ print('{VERSION_IMPLEMENTATION_SEPARATOR}'.join(l))
                     )
                 else:
                     if self.is_dut_required_firmware_already_installed(
-                        firmware_spec=firmware_spec
+                        udev=udev,
+                        firmware_spec=firmware_spec,
                     ):
                         logger.info(f"{self.label}: Firmware is already installed")
                         return
@@ -263,21 +277,56 @@ print('{VERSION_IMPLEMENTATION_SEPARATOR}'.join(l))
                 logger.warning(f"{self.label}: {msg}")
                 raise OctoprobeTestException(msg) from e
 
-            tty = self.dut_mcu.application_mode_power_up(
-                tentacle=tentacle,
-                udev=udev,
-            )
+            def verify_firmware_version() -> None:
+                """
+                return if success
+                else: exception
+                """
+                logger.debug(f"{self.label}: Successfully flashed. Powercycling...")
 
-            self.application_mode_power_up_delay()
-            self._mp_remote = MpRemote(tty=tty, label=self.label)
-            self.is_dut_required_firmware_already_installed(
-                firmware_spec=firmware_spec,
-                exception_text=f"{self.label}: After installing {firmware_spec.filename}",
-            )
-            tentacle.tentacle_state.last_firmware_flashed = firmware_spec
-            self.dut_flashed_variant_normalized = (
-                firmware_spec.board_variant.name_normalized
-            )
+                tty = self.dut_mcu.application_mode_power_up(
+                    tentacle=tentacle,
+                    udev=udev,
+                )
+
+                logger.debug(
+                    f"{self.label}: Successfully flashed: tty={tty}. Connect mpremote..."
+                )
+                self.application_mode_power_up_delay()
+                self._mp_remote = MpRemote(tty=tty, label=self.label)
+                logger.debug(
+                    f"{self.label}: Successfully flashed: tty={tty}. Verify firmware version..."
+                )
+                self.is_dut_required_firmware_already_installed(
+                    udev=udev,
+                    firmware_spec=firmware_spec,
+                    exception_text=f"{self.label}: After installing {firmware_spec.filename}",
+                )
+                tentacle.tentacle_state.last_firmware_flashed = firmware_spec
+                self.dut_flashed_variant_normalized = (
+                    firmware_spec.board_variant.name_normalized
+                )
+
+            if True:
+                verify_firmware_version()
+            else:
+                max_retries = 3
+                for retry0 in range(max_retries):
+                    try:
+                        verify_firmware_version()
+                        break
+
+                    except (UdevTimeoutException, TransportError):
+                        last_retry = retry0 + 1 >= max_retries
+                        msg = f"{self.label}: Retry {retry0 + 1}({max_retries}); Successfully flashed but failed to connect mpremote!"
+                        if last_retry:
+                            msg += " last_retry: Giving up!"
+                        logger.warning(msg)
+                        if last_retry:
+                            raise
+
+        # flashing was successful!
+        tentacle.tentacle_state.flash_force = False
 
     def dut_power_cycle(self, udev: UdevPoller) -> None:
         self._tentacle.power_dut_off_and_wait()

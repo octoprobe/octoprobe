@@ -67,7 +67,7 @@ class DutProgrammerTeensyLoaderCli(DutProgrammerABC):
         assert tentacle.dut is not None
         assert tentacle.tentacle_spec_base.mcu_usb_id is not None
 
-        # tentacle.infra.power_dut_off_and_wait()
+        tentacle.power_dut_off_and_wait()
 
         with tentacle.infra.mcu_infra.relays_ctx(
             "Press boot button", relays_close=[IDX1_RELAYS_DUT_BOOT]
