@@ -263,12 +263,12 @@ class UdevFilter:
             return False
 
         if self.config_intf is not None:
-            if self.config_intf == parser.config_intf:
-                # Example: self.config_intf="1.2"
-                # This then would match "3-4.3.3:1.2"
-                # cdc_acm 3-4.3.3:1.0: ttyACM17: USB ACM device
-                # cdc_acm 3-4.3.3:1.2: ttyACM18: USB ACM device
-                return True
+            # Example: self.config_intf="1.2"
+            # This then would match "3-4.3.3:1.2" but NOT "3-4.3.3:1.0"
+            # cdc_acm 3-4.3.3:1.0: ttyACM17: USB ACM device
+            # cdc_acm 3-4.3.3:1.2: ttyACM18: USB ACM device
+            if self.config_intf != parser.config_intf:
+                return False
         return True
 
 
