@@ -170,9 +170,11 @@ class UdevFilter:
 
     @property
     def debug_text(self) -> str:
+        id_vendor = "*" if self.id_vendor is None else self.id_vendor_str
+        id_product = "*" if self.id_product is None else self.id_product_str
         return " ".join(
             (
-                f"{self.id_vendor_str}:{self.id_product_str}",
+                f"{id_vendor}:{id_product}",
                 f"{self.usb_location}:{self.config_intf}",
                 f"subsystem={self.subsystem}",
                 f"device_type={self.device_type}",
