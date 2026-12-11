@@ -8,12 +8,14 @@ import io
 import logging
 import pathlib
 import textwrap
+import time
 import typing
 
 from . import lib_tentacle_debugprobe
 from .lib_tentacle_dut import TentacleDut
 from .lib_tentacle_infra import TentacleInfra, TentacleInfraSwitches
 from .usb_tentacle.usb_baseclasses import UsbPort
+from .usb_tentacle.usb_constants import Switch
 from .usb_tentacle.usb_tentacle import UsbTentacle
 from .util_baseclasses import TentacleInstance, TentacleSpecBase
 from .util_constants import DELIMITER_SERIAL_BOARD, TAG_PROBE
@@ -236,11 +238,19 @@ class TentacleBase(abc.ABC):
         return f.getvalue()
 
     def power_dut_off_and_wait(self) -> None:
+        """
+        Use this instead of 'self.power.dut = False'
+        """
         if self.dut is None:
             return
 
+        # Close mpremote before powercycling
         self.dut.mp_remote_close()
-        self.infra.power_dut_off_and_wait()
+
+        changed = self.infra.switches[Switch.DUT].set(on=False)
+        if changed:
+            logger.debug("self.power.dut = False")
+            time.sleep(0.5)
 
     @property
     def label_short(self) -> str:

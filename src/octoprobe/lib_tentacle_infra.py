@@ -106,15 +106,6 @@ class TentacleInfra:
     def msg_PICO_INFRA_unpowered(self) -> str:
         return f"{self.label}: Could not connect to PICO_INFRA. Might be PICO_INFRA is unpowerered or in programming mode. Recover with: op query --poweron"
 
-    def power_dut_off_and_wait(self) -> None:
-        """
-        Use this instead of 'self.power.dut = False'
-        """
-        changed = self.switches[Switch.DUT].set(on=False)
-        if changed:
-            logger.debug("self.power.dut = False")
-            time.sleep(0.5)
-
     def pico_test_mp_remote(self) -> None:
         assert self.usb_tentacle is not None
         unique_id = self.mcu_infra.unique_id

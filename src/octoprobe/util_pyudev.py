@@ -30,6 +30,21 @@ class UdevEventBase(abc.ABC):
     def __init__(self, device: pyudev.Device): ...
 
 
+def get_tty(usb_location: str) -> str | None:
+    """
+    usb_location: e.g. '3-4.3.3' -> returns e.g. '/dev/ttyACM17'
+    """
+    context = pyudev.Context()
+    for device in context.list_devices(subsystem="tty"):
+        usb_device = device.find_parent("usb", "usb_device")
+        if usb_device is None:
+            continue
+        if usb_device.sys_name == usb_location:
+            assert isinstance(device.device_node, str)
+            return device.device_node
+    return None
+
+
 _TIMEOUT_MOUNT_S = 5.0
 
 
@@ -152,6 +167,18 @@ class UdevFilter:
     @property
     def id_product_str(self) -> str:
         return f"{self.id_product:04x}"
+
+    @property
+    def debug_text(self) -> str:
+        return " ".join(
+            (
+                f"{self.id_vendor_str}:{self.id_product_str}",
+                f"{self.usb_location}:{self.config_intf}",
+                f"subsystem={self.subsystem}",
+                f"device_type={self.device_type}",
+                f"actions={self.actions}",
+            )
+        )
 
     @staticmethod
     def usb_config_rejected(device: pyudev.Device) -> bool | None:
@@ -300,6 +327,7 @@ class UdevPoller:
         text_expect: str,
         timeout_s: float = 1.0,
     ) -> UdevEventBase:
+        logger.debug(f"{text_where}: Expect UdevFilter: {udev_filter.debug_text}")
         while True:
             for _udev_filter_matched, event in self._do_poll(
                 udev_filters=[udev_filter],

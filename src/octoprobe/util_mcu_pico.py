@@ -139,7 +139,7 @@ class DutProgrammerPicotool(DutProgrammerABC):
     def enter_boot_mode(
         self, tentacle: TentacleBase, udev: UdevPoller
     ) -> UdevEventBase:
-        tentacle.infra.power_dut_off_and_wait()
+        tentacle.power_dut_off_and_wait()
 
         # Press Boot Button
         with tentacle.infra.mcu_infra.relays_ctx(
