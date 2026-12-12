@@ -403,7 +403,9 @@ class UdevPoller:
             # This is especially useful during debug session: One can debug all events at slow pace.
             duration_s = time.monotonic() - begin_s
             if duration_s > timeout_s:
-                raise UdevTimeoutException(duration_text)
+                raise UdevTimeoutException(
+                    f"{text_where}: {text_expect}: timeout after {duration_s:0.2f}s (timeout_s={timeout_s:0.2f}s)"
+                )
 
             if len(events) == 0:
                 logger.debug(duration_text)
