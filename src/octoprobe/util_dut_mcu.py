@@ -104,7 +104,7 @@ class DutMicropythonSTM32(DutMcu):
             event = guard.expect_event(
                 udev_filter=udev_filter,
                 text_where=tentacle.dut.label,
-                text_expect="Expect mcu to become visible on udev after DfuUtil programming",
+                text_expect="Expect STM32 to become visible on udev after DfuUtil programming",
                 timeout_s=3.0,
             )
 
