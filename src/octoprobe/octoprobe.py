@@ -121,7 +121,10 @@ class CtxTestRun:
         if not tentacle.is_mcu:
             return
 
-        tty = get_tty(usb_location=tentacle.infra.usb_location_dut)
+        tty = get_tty(
+            usb_location=tentacle.infra.usb_location_dut,
+            config_intf=tentacle.dut.dut_mcu.config_intf_application,
+        )
         if tty is None:
             # This will powercycle the dut
             tty = tentacle.dut.dut_mcu.application_mode_power_up(
