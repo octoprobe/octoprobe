@@ -30,18 +30,28 @@ class UdevEventBase(abc.ABC):
     def __init__(self, device: pyudev.Device): ...
 
 
-def get_tty(usb_location: str) -> str | None:
+def get_tty(usb_location: str, config_intf: str | None = None) -> str | None:
     """
     usb_location: e.g. '3-4.3.3' -> returns e.g. '/dev/ttyACM17'
+    config_intf: e.g. '1.2': Only return the tty of this usb interface.
+      Required for devices exposing more than one tty, for example ALIF:
+        3-4.3.3:1.0 -> /dev/ttyACM17 (SE: flashing)
+        3-4.3.3:1.2 -> /dev/ttyACM18 (REPL)
+      None: Return the first tty found.
     """
+    assert isinstance(config_intf, str | None)
     context = pyudev.Context()
     for device in context.list_devices(subsystem="tty"):
         usb_device = device.find_parent("usb", "usb_device")
         if usb_device is None:
             continue
-        if usb_device.sys_name == usb_location:
-            assert isinstance(device.device_node, str)
-            return device.device_node
+        if usb_device.sys_name != usb_location:
+            continue
+        if config_intf is not None:
+            if PathParser(sys_path=device.sys_path).config_intf != config_intf:
+                continue
+        assert isinstance(device.device_node, str)
+        return device.device_node
     return None
 
 

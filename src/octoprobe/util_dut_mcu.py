@@ -10,6 +10,12 @@ from .util_pyudev import UdevPoller
 
 
 class DutMcu(abc.ABC):
+    config_intf_application: str | None = None
+    """
+    The usb interface of the REPL tty in application mode.
+    None: The DUT exposes only one tty.
+    """
+
     @abc.abstractmethod
     def application_mode_power_up(
         self,
@@ -23,6 +29,10 @@ class DutMcu(abc.ABC):
 
 
 class DutMicropythonALIF(DutMcu):
+    # cdc_acm 3-4.3.3:1.0: ttyACM17: USB ACM device (SE: flashing)
+    # cdc_acm 3-4.3.3:1.2: ttyACM18: USB ACM device (REPL)
+    config_intf_application = "1.2"
+
     def application_mode_power_up(
         self,
         tentacle: TentacleBase,
@@ -53,7 +63,7 @@ class DutMicropythonALIF(DutMcu):
             udev_filter = udev_filter_application_mode(
                 usb_location=tentacle.infra.usb_location_dut,
                 usb_id=tentacle.tentacle_spec_base.mcu_usb_id.application,
-                config_intf="1.2",
+                config_intf=self.config_intf_application,
             )
             event = guard.expect_event(
                 udev_filter=udev_filter,
