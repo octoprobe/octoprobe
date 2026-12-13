@@ -116,7 +116,7 @@ html_css_files = ["custom.css"]
 if "READTHEDOCS" not in os.environ:
     html_js_files = ["debug.js"]
     html_context["DEBUG"] = True
-html_favicon = "_static/shortcut-icon.png"
+html_favicon = "_static/favicon_octoprobe.png"
 html_logo = "_static/octoprobe-horizontal.png"
 html_show_sourcelink = True
 html_title = f"{project} Documentation"
