@@ -15,3 +15,9 @@
 .wy-nav-content {
     padding: 1.618em 2em;
 }
+
+/* Centered images: gap to the following text and a shadow to set them apart */
+.rst-content img.align-center {
+    margin-bottom: 24px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
