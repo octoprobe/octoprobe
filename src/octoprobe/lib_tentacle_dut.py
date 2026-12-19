@@ -173,6 +173,39 @@ print('{VERSION_IMPLEMENTATION_SEPARATOR}'.join(l))
                 )
         return versions_equal
 
+    def is_dut_required_firmware_already_installed_with_retries(
+        self,
+        udev: UdevPoller,
+        firmware_spec: FirmwareSpecBase,
+        exception_text: str | None = None,
+        max_attempts: int = 2,
+    ) -> bool:
+        """
+        Same as 'is_dut_required_firmware_already_installed()' but retries
+        if the DUT could not be accessed (for example 'could not enter raw repl').
+
+        Before every retry, mp_remote is closed: This forces a powercycle
+        and reconnect of the DUT.
+
+        A 'VersionMismatchException' is NOT retried.
+        """
+        assert max_attempts >= 1
+        for attempt in range(1, max_attempts + 1):
+            try:
+                return self.is_dut_required_firmware_already_installed(
+                    udev=udev,
+                    firmware_spec=firmware_spec,
+                    exception_text=exception_text,
+                )
+            except (UdevTimeoutException, TransportError) as e:
+                self.mp_remote_close()
+                if attempt >= max_attempts:
+                    raise
+                logger.warning(
+                    f"{self.label}: Attempt {attempt}({max_attempts}) to read firmware version failed: {e!r}. Retrying..."
+                )
+        raise AssertionError("Unreachable")
+
     def application_mode_power_up_delay(self) -> None:
         power_on_delay_s = self._tentacle.tentacle_spec_base.power_on_delay_s
         if power_on_delay_s is not None:
@@ -250,7 +283,7 @@ print('{VERSION_IMPLEMENTATION_SEPARATOR}'.join(l))
                         f"{self.label}: Firmware spec requires flashing '{firmware_spec.board_variant.name_normalized}'!"
                     )
                 else:
-                    if self.is_dut_required_firmware_already_installed(
+                    if self.is_dut_required_firmware_already_installed_with_retries(
                         udev=udev,
                         firmware_spec=firmware_spec,
                     ):
@@ -297,7 +330,7 @@ print('{VERSION_IMPLEMENTATION_SEPARATOR}'.join(l))
                 logger.debug(
                     f"{self.label}: Successfully flashed: tty={tty}. Verify firmware version..."
                 )
-                self.is_dut_required_firmware_already_installed(
+                self.is_dut_required_firmware_already_installed_with_retries(
                     udev=udev,
                     firmware_spec=firmware_spec,
                     exception_text=f"{self.label}: After installing {firmware_spec.filename}",
@@ -307,23 +340,7 @@ print('{VERSION_IMPLEMENTATION_SEPARATOR}'.join(l))
                     firmware_spec.board_variant.name_normalized
                 )
 
-            if True:
-                verify_firmware_version()
-            else:
-                max_retries = 3
-                for retry0 in range(max_retries):
-                    try:
-                        verify_firmware_version()
-                        break
-
-                    except (UdevTimeoutException, TransportError):
-                        last_retry = retry0 + 1 >= max_retries
-                        msg = f"{self.label}: Retry {retry0 + 1}({max_retries}); Successfully flashed but failed to connect mpremote!"
-                        if last_retry:
-                            msg += " last_retry: Giving up!"
-                        logger.warning(msg)
-                        if last_retry:
-                            raise
+            verify_firmware_version()
 
         # flashing was successful!
         tentacle.tentacle_state.flash_force = False
