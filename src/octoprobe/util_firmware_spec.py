@@ -123,6 +123,10 @@ class FirmwareBuildSpec(FirmwareSpecBase):
     def __post_init__(self) -> None:
         super().__post_init__()
         assert isinstance(self._filename, pathlib.Path | None)
+        if self._filename is not None:
+            # The programmers (esptool, picotool, ...) are called with
+            # 'cwd=directory_logs': A relative filename would not be found.
+            assert self._filename.is_absolute(), self._filename
 
     @property
     def filename(self) -> pathlib.Path:
