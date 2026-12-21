@@ -288,6 +288,7 @@ print('{VERSION_IMPLEMENTATION_SEPARATOR}'.join(l))
                         firmware_spec=firmware_spec,
                     ):
                         logger.info(f"{self.label}: Firmware is already installed")
+                        self.filesystem_heal()
                         return
 
         except (UdevTimeoutException, TransportError) as e:
@@ -341,9 +342,17 @@ print('{VERSION_IMPLEMENTATION_SEPARATOR}'.join(l))
                 )
 
             verify_firmware_version()
+            self.filesystem_heal()
 
         # flashing was successful!
         tentacle.tentacle_state.flash_force = False
+
+    def filesystem_heal(self) -> None:
+        """
+        Repair the filesystem of the DUT if it is corrupt.
+        Only implemented for some MCUs, see 'DutMcu.filesystem_heal()'.
+        """
+        self.dut_mcu.filesystem_heal(mp_remote=self.mp_remote, label=self.label)
 
     def dut_power_cycle(self, udev: UdevPoller) -> None:
         self._tentacle.power_dut_off_and_wait()
