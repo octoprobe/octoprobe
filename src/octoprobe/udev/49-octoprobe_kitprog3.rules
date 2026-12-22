@@ -1,0 +1,8 @@
+# Infineon KitProg3 (onboard debugger of PSOC Edge boards like KIT_PSE84_AI)
+# Used by Infineon openocd (programmer=openocd-kitprog3).
+# KitProg3 CMSIS-DAP Bulk: 04b4:f155, CMSIS-DAP HID: 04b4:f154
+# TODO: Verify the product ids with 'lsusb' when the board is connected.
+
+ACTION=="add", SUBSYSTEM=="usb", ATTRS{idVendor}=="04b4", ATTRS{idProduct}=="f155", MODE="660", GROUP="plugdev", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+ACTION=="add", SUBSYSTEM=="usb", ATTRS{idVendor}=="04b4", ATTRS{idProduct}=="f154", MODE="660", GROUP="plugdev", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+ACTION=="add", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="04b4", ATTRS{idProduct}=="f154", MODE="660", GROUP="plugdev", TAG+="uaccess"

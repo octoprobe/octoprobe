@@ -422,6 +422,27 @@ class DutMicropythonSamd(DutMcu):
         return tty
 
 
+class DutMicropythonPsocEdge(DutMcu):
+    """
+    Infineon PSOC Edge (port 'psoc-edge').
+    The REPL tty is the KitProg3 USB-UART bridge: It does not depend on the firmware.
+    """
+
+    def application_mode_power_up(
+        self,
+        tentacle: TentacleBase,
+        udev: UdevPoller,
+    ) -> str:
+        # pylint: disable=import-outside-toplevel
+        from .util_mcu_psoc_edge import kitprog3_power_up
+
+        assert isinstance(tentacle, TentacleBase)
+        assert tentacle.dut is not None
+
+        event = kitprog3_power_up(tentacle=tentacle, udev=udev)
+        return event.tty
+
+
 def dut_mcu_factory(tags: str) -> DutMcu:
     """
     Example 'tags': mcu=stm32,programmer=picotool,xy=5
@@ -443,4 +464,6 @@ def dut_mcu_factory(tags: str) -> DutMcu:
         return DutMicropythonMimxrt()
     if mcu == "samd":
         return DutMicropythonSamd()
+    if mcu == "psoc-edge":
+        return DutMicropythonPsocEdge()
     raise ValueError(f"Unknown '{mcu}' in '{tags}'!")
