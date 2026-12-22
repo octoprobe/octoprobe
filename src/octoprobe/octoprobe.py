@@ -131,7 +131,7 @@ class CtxTestRun:
                 tentacle=tentacle,
                 udev=udev_poller,
             )
-            assert tentacle.dut._mp_remote is None
+            assert tentacle.dut._mp_remote is None  # pylint: disable=W0212:protected-access
 
         tentacle.dut.init_mp_remote_dut(tty=tty)
 
