@@ -1,5 +1,7 @@
+import hashlib
 import logging
 import logging.config
+import os
 import pathlib
 import shutil
 import tarfile
@@ -10,6 +12,7 @@ from ..util_constants import (
     DIRECTORY_OCTOPROBE_DOWNLOADS,
     DIRECTORY_OCTOPROBE_DOWNLOADS_BINARIES,
     DIRECTORY_OCTOPROBE_DOWNLOADS_MACHINE_BIN,
+    DIRECTORY_OCTOPROBE_DOWNLOADS_OPENOCD,
 )
 
 logger = logging.getLogger(__name__)
@@ -18,6 +21,19 @@ logger = logging.getLogger(__name__)
 URL_RELEASE_DEFAULT = (
     "https://github.com/octoprobe/build_binaries/releases/latest/download/binaries.tgz"
 )
+
+OPENOCD_VERSION = "0.12.0-7"
+OPENOCD_ARCHIVES = {
+    # uname().machine: (xpack platform, sha256)
+    "x86_64": (
+        "linux-x64",
+        "94b3790983beaf8ed57e646c0620dd66d705fddae03d290823a6ed3b439468d6",
+    ),
+    "aarch64": (
+        "linux-arm64",
+        "db73a3ab91c556ecec2405a7e02d404b11139df6aba1031cad94a7e6766d06cc",
+    ),
+}
 
 
 def do_install(url: str) -> None:
@@ -31,7 +47,7 @@ def do_install(url: str) -> None:
         f.extractall(DIRECTORY_OCTOPROBE_DOWNLOADS)
 
     _download_bossac()
-    _download_openocd_infineon()
+    _download_openocd()
 
     try:
         d = DIRECTORY_OCTOPROBE_DOWNLOADS_MACHINE_BIN.relative_to(pathlib.Path.home())
@@ -79,37 +95,35 @@ def _download_bossac() -> None:
             filename.chmod(0o755)
 
 
-def _download_openocd_infineon() -> None:
+def _download_openocd() -> None:
     """
-    Infineon openocd is required for the PSOC Edge boards (programmer=openocd-kitprog3).
-    Upstream openocd does NOT support KitProg3/PSOC Edge.
+    Upstream openocd, binaries built by the xPack project.
+    See: https://github.com/xpack-dev-tools/openocd-xpack/releases
 
-    Only linux x86_64 is available.
-    See: https://github.com/Infineon/openocd/releases
+    The directory contains 'bin/openocd', the required libraries and the scripts.
     """
-    # pylint: disable=import-outside-toplevel
-    import os
-
-    from ..util_mcu_psoc_edge import (
-        DIRECTORY_OPENOCD_INFINEON_DEFAULT,
-        URL_OPENOCD_INFINEON,
-    )
-
-    if os.uname().machine != "x86_64":
-        logger.warning(
-            f"Infineon openocd: No binaries for {os.uname().machine}: PSOC Edge flashing is not supported."
-        )
+    machine = os.uname().machine
+    try:
+        platform, sha256_expected = OPENOCD_ARCHIVES[machine]
+    except KeyError:
+        logger.warning(f"openocd: No binaries for '{machine}': Skipped.")
         return
 
-    logger.info(f"Infineon openocd download from: {URL_OPENOCD_INFINEON}")
-    tmp_filename, _headers = urlretrieve(url=URL_OPENOCD_INFINEON)
-    shutil.rmtree(DIRECTORY_OPENOCD_INFINEON_DEFAULT, ignore_errors=True)
-    DIRECTORY_OPENOCD_INFINEON_DEFAULT.mkdir(parents=True, exist_ok=True)
+    url = f"https://github.com/xpack-dev-tools/openocd-xpack/releases/download/v{OPENOCD_VERSION}/xpack-openocd-{OPENOCD_VERSION}-{platform}.tar.gz"
+    logger.info(f"openocd download from: {url}")
+    tmp_filename, _headers = urlretrieve(url=url)
+
+    sha256 = hashlib.sha256(pathlib.Path(tmp_filename).read_bytes()).hexdigest()
+    if sha256 != sha256_expected:
+        raise ValueError(f"{url}: Expected sha256 {sha256_expected} but got {sha256}")
+
+    shutil.rmtree(DIRECTORY_OCTOPROBE_DOWNLOADS_OPENOCD, ignore_errors=True)
+    DIRECTORY_OCTOPROBE_DOWNLOADS_OPENOCD.mkdir(parents=True)
     with tarfile.open(tmp_filename, mode="r") as f:
-        # The archive contains a top level directory 'openocd/': strip it.
+        # Strip the top level directory 'xpack-openocd-<version>/'
         for member in f.getmembers():
             parts = pathlib.PurePosixPath(member.name).parts
             if len(parts) <= 1:
                 continue
             member.name = str(pathlib.PurePosixPath(*parts[1:]))
-            f.extract(member, DIRECTORY_OPENOCD_INFINEON_DEFAULT, filter="data")
+            f.extract(member, DIRECTORY_OCTOPROBE_DOWNLOADS_OPENOCD, filter="data")
