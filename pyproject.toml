@@ -31,6 +31,7 @@ classifiers = [
 ]
 
 dependencies = [
+    "adafruit-nrfutil",
     "git_cached_repo@git+https://github.com/octoprobe/git_cached_repo@main",
     "alif-security-toolkit@git+https://github.com/hmaerki/fork_alif-security-toolkit.git@add_pyproject-toml",
     "esptool",
