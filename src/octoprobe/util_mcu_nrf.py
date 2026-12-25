@@ -9,22 +9,19 @@ import sys
 import time
 import typing
 
-import serial
-
 from .lib_tentacle import TentacleBase
 from .util_baseclasses import (
     BootApplicationUsbID,
     OctoprobeTestException,
     UsbID,
 )
-from .util_dut_programmer_abc import DutProgrammerABC, IDX1_RELAYS_DUT_BOOT
+from .util_dut_programmer_abc import DutProgrammerABC, enter_boot_mode_double_tap
 from .util_firmware_spec import FirmwareBuildSpec, FirmwareSpecBase
 from .util_mcu import (
     FILENAME_FLASHING,
     UdevApplicationModeEvent,
-    udev_filter_application_mode,
 )
-from .util_pyudev import UdevEventBase, UdevPoller, UdevTimeoutException
+from .util_pyudev import UdevEventBase, UdevPoller
 from .util_subprocess import subprocess_run
 
 logger = logging.getLogger(__name__)
@@ -54,39 +51,12 @@ class DutProgrammerBossac(DutProgrammerABC):
 
         time.sleep(0.5)  # Ok: 5.0, 1.0, 0.5, 0.2 Wrong: 0.1
 
-        with tentacle.infra.mcu_infra.relays_ctx(
-            "Press boot button", relays_close=[IDX1_RELAYS_DUT_BOOT]
-        ):
-            tentacle.switches.dut = True
-
-            with udev.guard as guard:
-                # Now double tab. If the device is in application mode, this will bring it into boot mode.
-                wait_ms = 500
-                pulse_ms = 100
-                tentacle.infra.mcu_infra.relays_pulse(
-                    relays=IDX1_RELAYS_DUT_BOOT,
-                    initial_closed=True,
-                    durations_ms=[
-                        wait_ms,
-                        pulse_ms,
-                        pulse_ms,
-                        # pulse_ms,
-                        # pulse_ms,
-                    ],
-                )
-
-                assert tentacle.tentacle_spec_base.mcu_usb_id is not None
-                udev_filter = udev_filter_application_mode(
-                    usb_id=tentacle.tentacle_spec_base.mcu_usb_id.boot,
-                    usb_location=tentacle.infra.usb_location_dut,
-                )
-
-                return guard.expect_event(
-                    udev_filter=udev_filter,
-                    text_where=tentacle.dut.label,
-                    text_expect="Expect mcu to become visible on udev after power on",
-                    timeout_s=3.0,
-                )
+        return enter_boot_mode_double_tap(
+            tentacle=tentacle,
+            udev=udev,
+            durations_ms=[500, 100, 100],
+            timeout_s=3.0,
+        )
 
     def flash(
         self,
@@ -159,55 +129,15 @@ class DutProgrammerAdafruitNrfutil(DutProgrammerABC):
         tentacle: TentacleBase,
         udev: UdevPoller,
     ) -> UdevEventBase:
-        """
-        RESET is not wired to a relay: Opening the tty with 1200 baud starts the bootloader.
-
-        This requires a running application (micropython or circuitpython).
-        If the application is broken: Double tap the reset button on the board.
-        """
-        assert tentacle.tentacle_spec_base.mcu_usb_id is not None
         tentacle.dut.mp_remote_close()
         tentacle.power_dut_off_and_wait()
 
-        with udev.guard as guard:
-            tentacle.switches.dut = True
-            event = guard.expect_event(
-                udev_filter=udev_filter_application_mode(
-                    usb_id=tentacle.tentacle_spec_base.mcu_usb_id.application,
-                    usb_location=tentacle.infra.usb_location_dut,
-                ),
-                text_where=tentacle.dut.label,
-                text_expect="Expect mcu to become visible on udev after power on",
-                timeout_s=5.0,
-            )
-        assert isinstance(event, UdevApplicationModeEvent)
-        # Give some time for the application to boot
-        time.sleep(1.0)
-
-        with udev.guard as guard:
-            try:
-                with serial.Serial(event.tty, baudrate=1200) as tty:
-                    tty.dtr = False
-            except OSError as e:
-                # The device may disconnect before the tty is closed
-                logger.debug(f"{tentacle.dut.label}: 1200 baud touch: {e!r}")
-
-            try:
-                return guard.expect_event(
-                    udev_filter=udev_filter_application_mode(
-                        usb_id=tentacle.tentacle_spec_base.mcu_usb_id.boot,
-                        usb_location=tentacle.infra.usb_location_dut,
-                    ),
-                    text_where=tentacle.dut.label,
-                    text_expect="Expect bootloader to become visible on udev after 1200 baud touch",
-                    timeout_s=5.0,
-                )
-            except UdevTimeoutException:
-                # Without a valid application, the bootloader is started on power on.
-                logger.warning(
-                    f"{tentacle.dut.label}: No reaction to 1200 baud touch: Assume that the bootloader is already running."
-                )
-                return event
+        return enter_boot_mode_double_tap(
+            tentacle=tentacle,
+            udev=udev,
+            durations_ms=[500, 100, 100],  # Pulse ok: 50, 100, 200
+            timeout_s=5.0,
+        )
 
     @typing.override
     def flash(
@@ -243,6 +173,8 @@ class DutProgrammerAdafruitNrfutil(DutProgrammerABC):
             event = self.enter_boot_mode(tentacle=tentacle, udev=udev)
             assert isinstance(event, UdevApplicationModeEvent)
             time.sleep(self.BOOTLOADER_SETTLE_S)
+            # A separate logfile for every attempt: The reason of a failure must not be overwritten.
+            logfile_attempt = logfile.with_stem(f"{logfile.stem}_attempt{attempt}")
             try:
                 subprocess_run(
                     args=[
@@ -257,19 +189,22 @@ class DutProgrammerAdafruitNrfutil(DutProgrammerABC):
                         "--singlebank",
                     ],
                     cwd=directory_logs,
-                    logfile=logfile,
+                    logfile=logfile_attempt,
                     timeout_s=self.FLASH_TIMEOUT_S,
                 )
             except subprocess.TimeoutExpired:
                 # The bootloader survives: Powercycle and try again.
                 logger.warning(f"{tentacle.dut.label}: Flashing timed out")
+            output = logfile_attempt.read_text()
+            # The last attempt is also available using the common filename
+            logfile.write_text(output)
             # 'adafruit-nrfutil' returns 0 even if flashing failed!
-            if self.TEXT_SUCCESS in logfile.read_text():
+            if self.TEXT_SUCCESS in output:
                 return
             logger.warning(
-                f"{tentacle.dut.label}: Flashing failed: Attempt {attempt}({self.ATTEMPTS}): {logfile}"
+                f"{tentacle.dut.label}: Flashing failed: Attempt {attempt}({self.ATTEMPTS}): {logfile_attempt}"
             )
 
         raise OctoprobeTestException(
-            f"{tentacle.dut.label}: Flashing failed: '{self.TEXT_SUCCESS}' not found in: {logfile}"
+            f"{tentacle.dut.label}: Flashing failed: '{self.TEXT_SUCCESS}' not found in: {directory_logs}/{logfile.stem}_attempt*{logfile.suffix}"
         )

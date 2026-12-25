@@ -36,12 +36,11 @@ import pyudev
 
 from .lib_tentacle import TentacleBase
 from .util_baseclasses import BootApplicationUsbID, UsbID
-from .util_dut_programmer_abc import DutProgrammerABC, IDX1_RELAYS_DUT_BOOT
+from .util_dut_programmer_abc import DutProgrammerABC, enter_boot_mode_double_tap
 from .util_firmware_spec import FirmwareBuildSpec, FirmwareSpecBase
 from .util_mcu import (
     FILENAME_FLASHING,
     UdevApplicationModeEvent,
-    udev_filter_application_mode,
 )
 from .util_pyudev import UdevEventBase, UdevFilter, UdevPoller
 from .util_subprocess import subprocess_run
@@ -77,43 +76,19 @@ class DutProgrammerSamdBossac(DutProgrammerABC):
         # This pause is required to make sure that a previous mount is removed
         # Try to lower 'duration_on_s' but make sure that the DUT is previously powered and a drive is mounted.
         time.sleep(0.1)
-        with tentacle.infra.mcu_infra.relays_ctx(
-            "Press boot button", relays_close=[IDX1_RELAYS_DUT_BOOT]
-        ):
-            tentacle.switches.dut = True
-            logger.debug("Enter boot pulse section")
-
-            with udev.guard as guard:
-                # send 'double tab' pulse
-                duration_pulse_ms = 200  # Ok: 100, 200, 500. Failed: 50
-
-                tentacle.infra.mcu_infra.relays_pulse(
-                    relays=IDX1_RELAYS_DUT_BOOT,
-                    initial_closed=True,
-                    durations_ms=[
-                        duration_pulse_ms,  # Unpress, wait for booting. Ok: 200, 500, 1000
-                        duration_pulse_ms,  # First tab
-                        duration_pulse_ms,
-                        duration_pulse_ms,  # Second tab
-                        duration_pulse_ms,
-                    ],
-                )
-
-                # udev_filter = samd_udev_filter_boot_mode2(
-                #     usb_id=tentacle.tentacle_spec_base.mcu_usb_id.boot,
-                #     usb_location=tentacle.infra.usb_location_dut,
-                # )
-                udev_filter = udev_filter_application_mode(
-                    usb_id=tentacle.tentacle_spec_base.mcu_usb_id.boot,
-                    usb_location=tentacle.infra.usb_location_dut,
-                )
-
-                return guard.expect_event(
-                    udev_filter=udev_filter,
-                    text_where=tentacle.dut.label,
-                    text_expect="Expect mcu to become visible on udev after power on",
-                    timeout_s=10.0,
-                )
+        duration_pulse_ms = 200  # Ok: 100, 200, 500. Failed: 50
+        return enter_boot_mode_double_tap(
+            tentacle=tentacle,
+            udev=udev,
+            durations_ms=[
+                duration_pulse_ms,  # Unpress, wait for booting. Ok: 200, 500, 1000
+                duration_pulse_ms,  # First tab
+                duration_pulse_ms,
+                duration_pulse_ms,  # Second tab
+                duration_pulse_ms,
+            ],
+            timeout_s=10.0,
+        )
 
     def flash(
         self,
